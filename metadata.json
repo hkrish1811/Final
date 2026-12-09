@@ -1,0 +1,6 @@
+{
+  "name": "AegisGrid — Emergency Relief & Supply Chain Orchestrator",
+  "description": "AI-powered emergency relief and disaster response logistics orchestrator for District Emergency Operations Centres with deterministic multi-agent routing, inventory allocation, RBAC security, and real-time SSE telemetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

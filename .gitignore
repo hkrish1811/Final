@@ -1,0 +1,11 @@
+node_modules/
+build/
+dist/
+coverage/
+exports/
+.playwright-cli/
+.DS_Store
+Thumbs.db
+*.log
+.env*
+!.env.example
