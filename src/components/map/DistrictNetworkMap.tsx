@@ -211,6 +211,7 @@ export const DistrictNetworkMap = memo(function DistrictNetworkMap({
             type="button"
             onClick={() => setRoutePlannerOpen((prev) => !prev)}
             aria-pressed={routePlannerOpen}
+            aria-expanded={routePlannerOpen}
             className={`btn whitespace-nowrap ${
               routePlannerOpen ? '!border-[#C6FF4A] !bg-[#C6FF4A] !text-[#071506]' : ''
             }`}
@@ -221,6 +222,7 @@ export const DistrictNetworkMap = memo(function DistrictNetworkMap({
             type="button"
             onClick={() => setRadarEnabled((prev) => !prev)}
             aria-pressed={radarEnabled}
+            aria-expanded={radarEnabled}
             className={`btn whitespace-nowrap ${
               radarEnabled ? '!border-[#4CC9F0] !bg-[#4CC9F0] !text-[#04141C]' : ''
             }`}

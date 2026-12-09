@@ -4,8 +4,6 @@ import {
   type DisasterProfile,
   type OrderItemRequest,
   type ReliefCamp,
-  type ReliefOrder,
-  type RerouteProposal,
   type SubDispatchAllocation,
   type SupplierWarehouse,
   type Vehicle,
@@ -14,7 +12,6 @@ import {
   EscalationCode,
   type AgentStepTrace,
   type DecisionTrace,
-  type OperationalBriefing,
   type OrchestrationResult,
 } from '../../shared/types/agents.ts';
 import { transitionOrderState } from './state-machine.ts';

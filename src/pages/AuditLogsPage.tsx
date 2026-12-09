@@ -215,13 +215,12 @@ export default function AuditLogsPage({ user, onShowToast }: AuditLogsPageProps)
           )}
 
           {exportNotice && (
-            <div
-              role="status"
+            <output
               aria-live="polite"
-              className="mb-3 rounded-[12px] border border-[#C6FF4A]/40 bg-[#10200A] px-3.5 py-2.5 font-mono text-xs text-[#C6FF4A]"
+              className="mb-3 block rounded-[12px] border border-[#C6FF4A]/40 bg-[#10200A] px-3.5 py-2.5 font-mono text-xs text-[#C6FF4A]"
             >
               {exportNotice}
-            </div>
+            </output>
           )}
 
           {error && (
@@ -242,6 +241,9 @@ export default function AuditLogsPage({ user, onShowToast }: AuditLogsPageProps)
           ) : (
             <div className="overflow-x-auto">
               <table className="tbl">
+                <caption className="sr-only">
+                  Immutable DEOC audit ledger with correlation IDs, actor roles, state transitions, and SHA-256 decision trace hashes
+                </caption>
                 <thead>
                   <tr>
                     <th scope="col">Time</th>

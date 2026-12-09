@@ -21,8 +21,8 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: TypeScript typecheck
-        run: npm run typecheck
+      - name: TypeScript & ESLint check
+        run: npm run lint
 
       - name: Run Vitest suite with V8 coverage
         run: npm run test:coverage

@@ -32,12 +32,18 @@ const SKU_OPTIONS: ReadonlyArray<{ value: SkuCode; label: string }> = [
 ];
 
 function previewSanitize(raw: string): string {
-  return raw
+  const stripped = raw
     .normalize('NFKC')
     .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<[^>]*>/g, '')
-    .replace(/[\u0000-\u001F\u007F]/g, '')
-    .trim();
+    .replace(/<[^>]*>/g, '');
+  let out = '';
+  for (let i = 0; i < stripped.length; i += 1) {
+    const code = stripped.charCodeAt(i);
+    if (code >= 32 && code !== 127) {
+      out += stripped[i];
+    }
+  }
+  return out.trim();
 }
 
 export function OrderForm({

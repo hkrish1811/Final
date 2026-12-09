@@ -85,13 +85,13 @@ npm run dev
 
 ### Verification & Build Scripts
 ```bash
-# Strict TypeScript check
-npm run typecheck
+# Strict TypeScript, ESLint, and Oxlint static analysis (zero warnings)
+npm run lint
 
-# Run all 54 Vitest unit, integration, routing optimality, export, and security tests
+# Run all 69 Vitest unit, HTTP API integration, continuous monitor, routing, export, and security tests
 npm test
 
-# Run tests with V8 coverage report
+# Run tests with V8 coverage report (~82%+ line coverage; 98%+ across core agents & graph)
 npm run test:coverage
 
 # Build production static bundle into dist/ (zero chunks > 500 kB)
@@ -131,16 +131,17 @@ npm run preview
 │   │   └── reroute-evaluator.ts   # Mid-transit detour & fuel SLA evaluator
 │   ├── middleware/                # Auth JWT, Origin CSRF, RBAC, Zod, hardened sanitizer, rate limiter
 │   ├── repositories/              # Atomic inventory, fleet, orders, and SHA-256 audit stores
-│   ├── services/                  # 5-scenario disaster simulation service
+│   ├── services/                  # Continuous weather/GPS monitor & 5-scenario simulation service
 │   └── routes/                    # Versioned REST API & SSE telemetry stream
 ├── shared/                        # Shared TypeScript domain types, Zod schemas & weather radar synth
 ├── src/
 │   ├── components/                # Modular SVG Canvas, Convoy Layer, Route Planner, Radar, ErrorBoundary
 │   ├── pages/                     # CommandDashboard, InventoryHub, AuditLogsPage
-│   ├── services/                  # API client, lazy static runtime & scenario/orchestrator submodules
+│   ├── services/                  # API client, lazy static runtime & scenario/telemetry/audit submodules
 │   └── context/                   # Auth & live telemetry providers
-├── tests/                         # 9 Vitest suites (54 tests: agents, 5 scenarios, LRU, FSM, RBAC, CSRF, XSS, exports)
-├── eslint.config.js               # Flat ESLint configuration
-├── netlify.toml                   # Root Netlify build & security header config
+├── tests/                         # 12 Vitest suites (69 tests: agents, HTTP API, monitor, LRU, FSM, RBAC, CSRF, XSS)
+├── .github/workflows/             # Automated CI (lint + 69 tests + build) & GitHub Pages deployment
+├── eslint.config.js               # Flat ESLint configuration (paired with Oxlint + tsc)
+├── netlify.toml                   # Root Netlify build (Node 22) & security header config
 └── vite.config.ts                 # Vite config with chunk splitting (<500 kB) & relative base ('./')
 ```

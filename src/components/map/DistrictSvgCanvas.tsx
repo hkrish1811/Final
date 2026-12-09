@@ -303,7 +303,7 @@ export const DistrictSvgCanvas = memo(function DistrictSvgCanvas({
                 role="button"
                 tabIndex={0}
                 aria-label={`Select origin hub ${node.id} ${node.name}${isCold ? ' (cold chain)' : ''} for shortest safe route`}
-                className="cursor-pointer focus:outline-none"
+                className="cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-[#4CC9F0] focus-visible:outline-offset-2"
                 onClick={() => onSelectOriginHub(node.id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -348,7 +348,7 @@ export const DistrictSvgCanvas = memo(function DistrictSvgCanvas({
                 role="button"
                 tabIndex={0}
                 aria-label={`Select destination camp ${node.id} ${node.name}${isIso ? ' (isolated)' : isDel ? ' (delivered)' : ''} for shortest safe route`}
-                className="cursor-pointer focus:outline-none"
+                className="cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-[#4CC9F0] focus-visible:outline-offset-2"
                 onClick={() => onSelectDestCamp(node.id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {

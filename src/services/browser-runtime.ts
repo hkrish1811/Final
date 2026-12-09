@@ -1,5 +1,4 @@
 import {
-  BridgeStatus,
   DisasterProfile,
   OrderState,
   SeverityTier,
@@ -9,7 +8,6 @@ import {
   type ReliefOrder,
   type RoadEdge,
   type SkuCode,
-  type SlaMetrics,
   type SupplierWarehouse,
   type Vehicle,
   type WeatherRadarFeed,
@@ -24,16 +22,10 @@ import {
   OverrideOrderSchema,
   UpdateInventorySchema,
 } from '../../shared/schemas/order.schema.ts';
-import {
-  EdgeHazardSimulationSchema,
-  FleetOverrideSchema,
-} from '../../shared/schemas/telemetry.schema.ts';
 import { buildWeatherRadarFeed } from '../../shared/utils/weather-radar.ts';
+import { computeLatestHubScores } from '../../server/controllers/dashboard-snapshot.helper.ts';
 import { createSeededDistrictGraph, type RoadGraph } from '../../server/engine/graph/road-graph.ts';
-import {
-  computePriorityTriageScore,
-  scoreWarehouseForSku,
-} from '../../server/engine/agents/inventory-allocation.agent.ts';
+import { computePriorityTriageScore } from '../../server/engine/agents/inventory-allocation.agent.ts';
 import { RouteSafetyAgent } from '../../server/engine/agents/route-safety.agent.ts';
 import { sanitizeString } from '../../server/middleware/sanitize.middleware.ts';
 import { InventoryRepository } from '../../server/repositories/inventory.repo.ts';
@@ -43,11 +35,14 @@ import { redactPii } from '../../server/utils/pii-redactor.ts';
 import type {
   AuditExportBundle,
   DashboardSnapshot,
-  HubScoreGroup,
   PaginatedResponse,
 } from './api-client.ts';
 import { ApiError } from './api-client.ts';
 import type { TelemetryDeltaEvent } from '../hooks/useTelemetryStream.ts';
+import {
+  buildBrowserAuditExport,
+  queryBrowserAuditLogs,
+} from './runtime/browser-audit-export.ts';
 import {
   DEMO_PERSONAS,
   deterministicHex64,
@@ -59,6 +54,11 @@ import {
   runBrowserDemoScenario,
   type BrowserScenarioName,
 } from './runtime/browser-scenarios.ts';
+import {
+  applyBrowserFleetHold,
+  simulateBrowserEdgeHazard,
+  toggleBrowserStaleTelemetry,
+} from './runtime/browser-telemetry-sim.ts';
 
 class BrowserAegisRuntime {
   private graph: RoadGraph;
@@ -316,40 +316,7 @@ class BrowserAegisRuntime {
     const latestOrder = orders[0] ?? null;
     const warehouses = this.inventory.listAll().map((w) => redactPii(w));
 
-    const latestHubScores: HubScoreGroup[] = latestOrder
-      ? latestOrder.items.map((item) => {
-          const allocatedByWh = new Map<string, number>();
-          for (const sub of latestOrder.subDispatches) {
-            for (const subItem of sub.items) {
-              if (subItem.sku === item.sku) {
-                allocatedByWh.set(
-                  sub.warehouseId,
-                  (allocatedByWh.get(sub.warehouseId) ?? 0) + subItem.quantity
-                );
-              }
-            }
-          }
-          const rows = warehouses
-            .map((warehouse) => {
-              const breakdown = scoreWarehouseForSku({
-                warehouse,
-                sku: item.sku,
-                requestedQty: item.quantity,
-                campNodeId: latestOrder.campId,
-                graph: this.graph,
-              });
-              return {
-                warehouseId: breakdown.warehouseId,
-                warehouseName: breakdown.warehouseName,
-                totalScore: breakdown.totalScore,
-                allocatedQty: allocatedByWh.get(breakdown.warehouseId) ?? 0,
-                ...(breakdown.rejectedReason ? { rejectedReason: breakdown.rejectedReason } : {}),
-              };
-            })
-            .sort((a, b) => b.totalScore - a.totalScore);
-          return { sku: item.sku, requestedQty: item.quantity, rows };
-        })
-      : [];
+    const latestHubScores = computeLatestHubScores(latestOrder, warehouses, this.graph);
 
     return {
       nodes: this.graph.getAllNodes(),
@@ -577,40 +544,16 @@ class BrowserAegisRuntime {
     overrideReason: string;
   }): { fleetHeld: boolean; affectedVehicles: string[] } {
     this.assertPermission('order:override', 'DISTRICT-FLEET');
-    const parsed = FleetOverrideSchema.safeParse({
-      ...payload,
-      overrideReason: sanitizeString(payload.overrideReason),
-    });
-    if (!parsed.success) {
-      throw new ApiError({
-        type: 'about:blank',
-        title: 'Request Validation Failed',
-        status: 400,
-        detail: parsed.error.issues.map((i) => i.message).join('; '),
-      });
-    }
-
-    const hold = parsed.data.action === 'HOLD_FLEET';
-    this.fleetHeld = hold;
-    const affected: string[] = [];
-    for (const v of this.fleet.listVehicles()) {
-      if (hold && v.status === 'EN_ROUTE') {
-        this.fleet.updateVehicleTelemetry(v.id, { status: 'REROUTING' });
-        affected.push(v.callsign);
-      } else if (!hold && v.status === 'REROUTING') {
-        this.fleet.updateVehicleTelemetry(v.id, { status: 'EN_ROUTE' });
-        affected.push(v.callsign);
-      }
-    }
-    this.appendAudit({
-      action: hold ? 'COMMANDER_FLEET_HOLD' : 'COMMANDER_FLEET_RESUME',
-      resourceId: 'DISTRICT-FLEET',
-      previousState: hold ? 'ACTIVE' : 'HELD',
-      nextState: hold ? 'HELD' : 'ACTIVE',
-      summary: `${parsed.data.action} (${affected.length} vehicle(s)): ${parsed.data.overrideReason}`,
-    });
-    this.emit({ changedVehicles: this.fleet.listVehicles().map((v) => redactPii(v)) });
-    return { fleetHeld: this.fleetHeld, affectedVehicles: affected };
+    const result = applyBrowserFleetHold(
+      {
+        fleet: this.fleet,
+        appendAudit: (p) => this.appendAudit(p),
+        emit: (d) => this.emit(d),
+      },
+      payload
+    );
+    this.fleetHeld = result.fleetHeld;
+    return result;
   }
 
   async runDemoScenario(
@@ -689,88 +632,19 @@ class BrowserAegisRuntime {
     search?: string;
   }): PaginatedResponse<AuditRecord> {
     this.assertPermission('audit:read', 'AUDIT_LEDGER');
-    const limit = params.limit ?? 25;
-    let filtered = this.auditRecords;
-    if (params.search && params.search.trim().length > 0) {
-      const q = params.search.trim().toLowerCase();
-      filtered = filtered.filter(
-        (r) =>
-          r.action.toLowerCase().includes(q) ||
-          r.resourceId.toLowerCase().includes(q) ||
-          r.actorId.toLowerCase().includes(q) ||
-          r.role.toLowerCase().includes(q) ||
-          r.summary.toLowerCase().includes(q) ||
-          r.decisionTraceHash.toLowerCase().includes(q)
-      );
-    }
-    let start = 0;
-    if (params.cursor) {
-      const idx = filtered.findIndex((r) => r.id === params.cursor);
-      if (idx >= 0) start = idx + 1;
-    }
-    const items = filtered.slice(start, start + limit);
-    const nextCursor = start + limit < filtered.length ? (items[items.length - 1]?.id ?? null) : null;
-    return { items, nextCursor, total: filtered.length };
+    return queryBrowserAuditLogs(this.auditRecords, params);
   }
 
   getAuditExportData(search?: string): AuditExportBundle {
     this.assertPermission('audit:read', 'AUDIT_EXPORT');
-    const q = (search ?? '').trim().toLowerCase();
-    const auditLogs = this.getAuditLogs({ limit: 250, ...(search ? { search } : {}) }).items;
-    const allOrders = this.orders.listAllOrders();
-    const allTraces = this.orders.listAllTraces();
-    const decisionTraces = q
-      ? allTraces.filter(
-          (t) =>
-            t.orderId.toLowerCase().includes(q) ||
-            t.traceId.toLowerCase().includes(q) ||
-            t.disasterProfile.toLowerCase().includes(q) ||
-            t.toState.toLowerCase().includes(q) ||
-            t.traceHash.toLowerCase().includes(q) ||
-            t.steps.some((s) => s.agent.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q))
-        )
-      : allTraces;
-
-    const allEdges = this.graph.getAllEdges();
-    const dispatchedOrders = allOrders.filter((o) => o.state === OrderState.DISPATCHED).length;
-    const deliveredOrders = allOrders.filter((o) => o.state === OrderState.DELIVERED).length;
-    const reroutingOrders = allOrders.filter((o) => o.state === OrderState.REROUTING).length;
-    const escalatedOrders = allOrders.filter((o) => o.state === OrderState.ESCALATED).length;
-    const totalOrders = allOrders.length;
-    const fulfillmentRatePct =
-      totalOrders > 0 ? Math.round(((dispatchedOrders + deliveredOrders) / totalOrders) * 1000) / 10 : 100;
-    const etas = allOrders.flatMap((o) => o.subDispatches.map((s) => s.estimatedEtaMin));
-    const avgEstimatedEtaMin =
-      etas.length > 0 ? Math.round(etas.reduce((sum, v) => sum + v, 0) / etas.length) : 0;
-    const cacheStats = this.routeSafety.getCacheStats();
-    const lookups = cacheStats.hits + cacheStats.misses;
-    const routeCacheHitRatePct = lookups > 0 ? Math.round((cacheStats.hits / lookups) * 1000) / 10 : 0;
-
-    const slaMetrics: SlaMetrics = {
-      generatedAt: new Date().toISOString(),
-      totalOrders,
-      dispatchedOrders,
-      deliveredOrders,
-      reroutingOrders,
-      escalatedOrders,
-      fulfillmentRatePct,
-      avgEstimatedEtaMin,
-      impassableCorridors: allEdges.filter((e) => e.impassable).length,
-      degradedTelemetryEdges: allEdges.filter((e) => e.sensorStale).length,
-      rbacDenials: auditLogs.filter((r) => r.action === 'RBAC_ACCESS_DENIED').length,
-      routeCacheHitRatePct,
-    };
-
-    const user = this.currentUser();
-    return {
-      generatedAt: slaMetrics.generatedAt,
-      filterQuery: (search ?? '').trim(),
-      district: 'Wayanad DEOC Sector-IV',
-      exportedBy: { actorId: user.id, role: user.role },
-      slaMetrics,
-      decisionTraces: redactPii(decisionTraces),
-      auditLogs: redactPii(auditLogs),
-    };
+    return buildBrowserAuditExport({
+      records: this.auditRecords,
+      orders: this.orders,
+      graph: this.graph,
+      routeSafety: this.routeSafety,
+      user: this.currentUser(),
+      ...(search ? { search } : {}),
+    });
   }
 
   getWeatherRadar(): WeatherRadarFeed {
@@ -782,135 +656,28 @@ class BrowserAegisRuntime {
     hazardScore: number;
   }): { edge: RoadEdge; triggeredReroutes: string[] } {
     this.assertPermission('simulation:run', payload.edgeId);
-    const parsed = EdgeHazardSimulationSchema.safeParse(payload);
-    if (!parsed.success) {
-      throw new ApiError({
-        type: 'about:blank',
-        title: 'Request Validation Failed',
-        status: 400,
-        detail: parsed.error.issues.map((i) => i.message).join('; '),
-      });
-    }
-    const existing = this.graph.getEdge(parsed.data.edgeId);
-    if (!existing) {
-      throw new ApiError({
-        type: 'about:blank',
-        title: 'Corridor Not Found',
-        status: 404,
-        detail: `Edge ${parsed.data.edgeId} not found`,
-      });
-    }
-
-    const impassable = parsed.data.hazardScore >= 85;
-    const bridgeStatus =
-      parsed.data.hazardScore >= 95
-        ? BridgeStatus.WASHED_OUT
-        : parsed.data.hazardScore >= 60
-          ? BridgeStatus.DEGRADED
-          : BridgeStatus.INTACT;
-
-    const updated = this.graph.updateEdgeHazard(parsed.data.edgeId, {
-      hazardScore: parsed.data.hazardScore,
-      impassable,
-      bridgeStatus,
-      sensorStale: false,
-      lastSensorAt: new Date().toISOString(),
-      hazardReason: `Manual hazard simulation: H=${parsed.data.hazardScore}`,
-    })!;
-
-    this.appendAudit({
-      action: 'HAZARD_SIMULATED',
-      resourceId: parsed.data.edgeId,
-      previousState: `H=${existing.hazardScore}`,
-      nextState: `H=${parsed.data.hazardScore}`,
-      summary: `Corridor ${parsed.data.edgeId} hazard set to ${parsed.data.hazardScore}/100 (${bridgeStatus})`,
-    });
-
-    const triggeredReroutes: string[] = [];
-    for (const order of this.orders.listAllOrders()) {
-      if (order.state !== OrderState.DISPATCHED) continue;
-      const impacted = order.subDispatches.find((s) => s.routeEdgeIds.includes(parsed.data.edgeId));
-      if (!impacted) continue;
-      const vehicle = this.fleet.getVehicle(impacted.vehicleId);
-      const camp = this.fleet.getCamp(order.campId);
-      if (!vehicle || !camp) continue;
-      if (updated.impassable || updated.hazardScore >= vehicle.maxHazardThreshold) {
-        const evalRes = this.evaluateReroute({
-          order,
-          camp,
-          vehicle,
-          breachedEdgeId: parsed.data.edgeId,
-          currentAnchorNodeId: updated.from,
-        });
-        this.orders.saveTrace(evalRes.trace);
-        this.orders.saveBriefing(evalRes.briefing);
-        if (evalRes.ok) {
-          order.state = OrderState.REROUTING;
-          order.rerouteProposal = evalRes.proposal;
-          this.fleet.updateVehicleTelemetry(vehicle.id, { status: 'REROUTING' });
-        } else {
-          order.state = OrderState.ESCALATED;
-          order.escalation = {
-            code: evalRes.code,
-            reason: evalRes.reason,
-            stagingMode: camp.ndrfStagingCoord.mode,
-            stagingCoord: {
-              lat: camp.ndrfStagingCoord.lat,
-              lng: camp.ndrfStagingCoord.lng,
-              label: camp.ndrfStagingCoord.label,
-            },
-          };
-        }
-        order.latestBriefingId = evalRes.briefing.id;
-        order.updatedAt = new Date().toISOString();
-        this.orders.saveOrder(order);
-        triggeredReroutes.push(order.id);
-      }
-    }
-
-    this.emit({ changedEdges: [updated] });
-    return { edge: updated, triggeredReroutes };
+    return simulateBrowserEdgeHazard(
+      {
+        graph: this.graph,
+        fleet: this.fleet,
+        orders: this.orders,
+        evaluateReroute: (p) => this.evaluateReroute(p),
+        appendAudit: (p) => this.appendAudit(p),
+        emit: (d) => this.emit(d),
+      },
+      payload
+    );
   }
 
   toggleStaleTelemetry(stale: boolean): { stale: boolean; affectedEdges: string[] } {
     this.assertPermission('simulation:run', 'WS-2');
-    const targetEdges = ['E-05', 'E-06', 'E-11', 'E-12'];
-    const affected: string[] = [];
-    for (const eid of targetEdges) {
-      const edge = this.graph.getEdge(eid);
-      if (!edge) continue;
-      if (stale && !edge.sensorStale) {
-        const nextHazard = Math.min(100, edge.hazardScore + 20);
-        this.graph.updateEdgeHazard(eid, {
-          hazardScore: nextHazard,
-          impassable: nextHazard >= 85 || edge.bridgeStatus === BridgeStatus.WASHED_OUT,
-          sensorStale: true,
-          lastSensorAt: new Date(Date.now() - 17 * 60_000).toISOString(),
-          hazardReason: 'DEGRADED_TELEMETRY: WS-2 silent 17m (+20 conservative penalty)',
-        });
-        affected.push(eid);
-      } else if (!stale && edge.sensorStale) {
-        const nextHazard = Math.max(12, edge.hazardScore - 20);
-        this.graph.updateEdgeHazard(eid, {
-          hazardScore: nextHazard,
-          impassable: nextHazard >= 85 || edge.bridgeStatus === BridgeStatus.WASHED_OUT,
-          sensorStale: false,
-          lastSensorAt: new Date().toISOString(),
-          hazardReason: 'WS-2 telemetry restored; nominal lowland corridor',
-        });
-        affected.push(eid);
-      }
-    }
-    this.appendAudit({
-      action: stale ? 'TELEMETRY_STALE' : 'TELEMETRY_RESTORED',
-      resourceId: 'WS-2',
-      previousState: stale ? 'FRESH' : 'STALE',
-      nextState: stale ? 'STALE_DEGRADED' : 'FRESH',
-      summary: stale
-        ? `WS-2 silent 17m: +20 uncertainty penalty applied to ${affected.join(', ') || targetEdges.join(', ')}`
-        : `WS-2 telemetry restored; conservative penalties cleared`,
-    });
-    return { stale, affectedEdges: affected };
+    return toggleBrowserStaleTelemetry(
+      {
+        graph: this.graph,
+        appendAudit: (p) => this.appendAudit(p),
+      },
+      stale
+    );
   }
 }
 

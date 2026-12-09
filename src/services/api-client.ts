@@ -128,7 +128,7 @@ async function callWithStaticFallback<T>(
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'AegisGrid-Client',
-        ...(init?.headers ?? {}),
+        ...init?.headers,
       },
     });
   } catch {

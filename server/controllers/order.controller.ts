@@ -12,14 +12,12 @@ import {
   WarehouseIdParamSchema,
 } from '../../shared/schemas/order.schema.ts';
 import { FleetOverrideSchema } from '../../shared/schemas/telemetry.schema.ts';
-import {
-  computePriorityTriageScore,
-  scoreWarehouseForSku,
-} from '../engine/agents/inventory-allocation.agent.ts';
+import { computePriorityTriageScore } from '../engine/agents/inventory-allocation.agent.ts';
 import { transitionOrderState } from '../engine/state-machine.ts';
 import { ProblemError } from '../middleware/error.handler.ts';
 import type { DistrictStore } from '../repositories/district-store.ts';
 import { redactPii } from '../utils/pii-redactor.ts';
+import { computeLatestHubScores } from './dashboard-snapshot.helper.ts';
 
 export function createOrderController(store: DistrictStore) {
   return {
@@ -28,45 +26,7 @@ export function createOrderController(store: DistrictStore) {
       const latestOrder = orders[0] ?? null;
       const warehouses = store.listRedactedWarehouses();
 
-      const latestHubScores = latestOrder
-        ? latestOrder.items.map((item) => {
-            const allocatedByWh = new Map<string, number>();
-            for (const sub of latestOrder.subDispatches) {
-              for (const subItem of sub.items) {
-                if (subItem.sku === item.sku) {
-                  allocatedByWh.set(
-                    sub.warehouseId,
-                    (allocatedByWh.get(sub.warehouseId) ?? 0) + subItem.quantity
-                  );
-                }
-              }
-            }
-            const scores = warehouses
-              .map((warehouse) => {
-                const breakdown = scoreWarehouseForSku({
-                  warehouse,
-                  sku: item.sku,
-                  requestedQty: item.quantity,
-                  campNodeId: latestOrder.campId,
-                  graph: store.graph,
-                });
-                return {
-                  warehouseId: breakdown.warehouseId,
-                  warehouseName: breakdown.warehouseName,
-                  totalScore: breakdown.totalScore,
-                  allocatedQty: allocatedByWh.get(breakdown.warehouseId) ?? 0,
-                  ...(breakdown.rejectedReason ? { rejectedReason: breakdown.rejectedReason } : {}),
-                };
-              })
-              .sort((a, b) => b.totalScore - a.totalScore);
-
-            return {
-              sku: item.sku,
-              requestedQty: item.quantity,
-              rows: scores,
-            };
-          })
-        : [];
+      const latestHubScores = computeLatestHubScores(latestOrder, warehouses, store.graph);
 
       res.json({
         nodes: store.graph.getAllNodes(),

@@ -8,11 +8,13 @@ import { loadEnv } from './config/env.ts';
 import { attachCorrelationId, errorHandlerMiddleware, ProblemError } from './middleware/error.handler.ts';
 import { DistrictStore } from './repositories/district-store.ts';
 import { createApiRouter, type ApiRateLimitOverrides } from './routes/api.routes.ts';
+import { ContinuousMonitorService } from './services/continuous-monitor.service.ts';
 import { logger } from './utils/logger.ts';
 
 export interface AppInstance {
   app: Express;
   store: DistrictStore;
+  monitor: ContinuousMonitorService;
 }
 
 export async function createServerApp(opts?: {
@@ -22,6 +24,10 @@ export async function createServerApp(opts?: {
   const env = loadEnv();
   const app = express();
   const store = new DistrictStore();
+  const monitor = new ContinuousMonitorService(store, {
+    intervalMs: 4000,
+    progressStepPct: 1.5,
+  });
 
   if (!opts?.skipSeed) {
     await store.seedInitialOperations();
@@ -182,12 +188,13 @@ export async function createServerApp(opts?: {
   // Error handler for API routes
   app.use('/api', errorHandlerMiddleware);
 
-  return { app, store };
+  return { app, store, monitor };
 }
 
 export async function startServer(): Promise<void> {
   const env = loadEnv();
-  const { app, store } = await createServerApp();
+  const { app, store, monitor } = await createServerApp();
+  monitor.start();
 
   if (env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');
@@ -220,6 +227,7 @@ export async function startServer(): Promise<void> {
 
   const gracefulShutdown = (signal: string) => {
     logger.info('Graceful shutdown initiated', { signal });
+    monitor.stop();
     store.shutdown();
     server.close(() => {
       process.exit(0);

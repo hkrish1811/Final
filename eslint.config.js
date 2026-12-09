@@ -1,10 +1,20 @@
-/** @type {import('eslint').Linter.Config[]} */
+import js from '@eslint/js';
+
 export default [
   {
-    ignores: ['dist/**', 'exports/**', 'node_modules/**', '.playwright-cli/**'],
+    ignores: [
+      'dist/**',
+      'exports/**',
+      'coverage/**',
+      'node_modules/**',
+      '.playwright-cli/**',
+      '**/*.ts',
+      '**/*.tsx',
+    ],
   },
+  js.configs.recommended,
   {
-    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'shared/**/*.ts', 'tests/**/*.ts'],
+    files: ['**/*.{js,mjs,cjs}'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
@@ -16,7 +26,6 @@ export default [
       'no-var': 'error',
       'prefer-const': 'error',
       eqeqeq: ['error', 'always'],
-      'no-console': ['warn', { allow: ['warn', 'error'] }],
     },
   },
 ];
