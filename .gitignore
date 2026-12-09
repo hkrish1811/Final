@@ -3,6 +3,7 @@ build/
 dist/
 coverage/
 exports/
+public/assets/aistudio/
 .playwright-cli/
 .DS_Store
 Thumbs.db
